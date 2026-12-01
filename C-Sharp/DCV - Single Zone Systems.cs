@@ -1,7 +1,7 @@
 /*
 This C# script automates the application of Demand-Controlled Ventilation (DCV) to single-zone HVAC systems in a DesignBuilder/EnergyPlus model, using the ASHRAE Standard 62.1 
 Ventilation Rate Procedure (VRP). Instead of manually building minimum outdoor air schedules for each air loop, the script:
-1) Extracts ventilation parameters from the IDF — outdoor air rates (Rp, Ra), occupancy density, and the zone's occupancy and fan schedules.
+1) Extracts ventilation parameters from the IDF ? outdoor air rates (Rp, Ra), occupancy density, and the zone's occupancy and fan schedules.
 2) Calculates an hourly DCV schedule per the VRP, scaling outdoor airflow to actual occupancy at each hour.
 3) Writes the new schedule into the IDF and assigns it as the Minimum Outdoor Air Schedule for each air loop's outdoor air controller.
 4) Reuses schedules across air loops with identical parameters, avoiding duplicates.
@@ -42,7 +42,7 @@ namespace DB.Extensibility.Scripts
             //
 
 
-            List<string> airLoops = new List<string> { "Air Loop - RTU MovementActivity", "Air Loop - RTU PlayArea" }; // Add the air loops to apply DCV here :D
+            List<string> airLoops = new List<string> { "Air Loop - RTU CRU1", "Air Loop - RTU CRU2" }; // Add the air loops to apply DCV here :D
             DCVScheduleAssignor assignor = new DCVScheduleAssignor(airLoops, idf);
         }
         public class DCVScheduleAssignor
@@ -69,6 +69,10 @@ namespace DB.Extensibility.Scripts
                 Dictionary<string, IdfObject> ZoneSplitterList = Idf["AirLoopHVAC:ZoneSplitter"].ToDictionary(x => x["Name"].Value, x => x);
                 Dictionary<string, IdfObject> schedules = Idf["Schedule:Compact"].ToDictionary(x => x["Name"].Value, x => x);
 
+                string scheduleDebugPath =
+                    @"C:\Antonio\EMBE Consulting\25067 South Point Village - Lot4\DesignBuilder_DCV_Schedules.txt";
+                System.IO.File.WriteAllText(scheduleDebugPath, string.Empty);
+
                 foreach (string airloop in AirLoopsList)
                 {
                     VerifyAirLoopName(airloop, AirLoopHVACList);
@@ -82,8 +86,8 @@ namespace DB.Extensibility.Scripts
                         string dcvSchedule1 = @"Schedule:Compact,
 {0} DCV Schedule,
 Any Number,
-Through: 31 Dec,
-For:Weekdays,
+Through: 12/31,
+For: Weekdays,
 ";
                         string dcvSchedule2 = @"
 For: Saturday,
@@ -98,12 +102,17 @@ For: Sunday,
                             double weekdayValue = (system.Ra + (system.Rp * (1 / system.OccupancyDensity) * detailedOccupancySchedule.WeekdaysValues[i])) * detailedFanSchedule.WeekdaysValues[i] / outdoorAirflowPerAreaDesign;
                             double saturdayValue = (system.Ra + (system.Rp * (1 / system.OccupancyDensity) * detailedOccupancySchedule.SaturdayValues[i])) * detailedFanSchedule.SaturdayValues[i] / outdoorAirflowPerAreaDesign;
                             double sundayValue = (system.Ra + (system.Rp * (1 / system.OccupancyDensity) * detailedOccupancySchedule.SundayValues[i])) * detailedFanSchedule.SundayValues[i] / outdoorAirflowPerAreaDesign;
-                            dcvSchedule1 += "Until: " + (i + 1).ToString() + ":00, " + weekdayValue.ToString() + ",\n";
-                            dcvSchedule2 += "Until: " + (i + 1).ToString() + ":00, " + saturdayValue.ToString() + ",\n";
-                            string delimiter = i < 23 ? "," : ";";
-                            dcvSchedule3 += "Until: " + (i + 1).ToString() + ":00, " + sundayValue.ToString() + delimiter + "\n";
+                            dcvSchedule1 += "Until: " + (i + 1).ToString() + ":00, " + weekdayValue.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",\n";
+                            dcvSchedule2 += "Until: " + (i + 1).ToString() + ":00, " + saturdayValue.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",\n";
+                            dcvSchedule3 += "Until: " + (i + 1).ToString() + ":00, " + sundayValue.ToString(System.Globalization.CultureInfo.InvariantCulture) + ",\n";
                         }
+                        dcvSchedule3 += "For: SummerDesignDay WinterDesignDay,\n";
+                        dcvSchedule3 += "Until: 24:00, 1.0,\n";
+                        dcvSchedule3 += "For: AllOtherDays,\n";
+                        dcvSchedule3 += "Until: 24:00, 0.0;\n";
+
                         string DCVSchedule = String.Format(dcvSchedule1 + dcvSchedule2 + dcvSchedule3, airloop);
+                        System.IO.File.AppendAllText(scheduleDebugPath, DCVSchedule + Environment.NewLine + Environment.NewLine);
                         this.Idf.Load(DCVSchedule);
                         system.MinimimumOAScheduleName = airloop + " DCV Schedule";
                         ModifyFieldMinimumOutdoorAirSchedule(controllerOutdoorAirList, system.MinimimumOAScheduleName, airloop);
